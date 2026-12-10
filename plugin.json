@@ -1,0 +1,12 @@
+{
+  "name": "jira",
+  "displayName": "Jira",
+  "version": "1.0.0",
+  "description": "Connect to Jira Server / Data Center with username/password or PAT: browse sprints and issues, inspect details/comments/attachments, drag-and-drop kanban transitions, launch & locate Antigravity Agent conversations, and optionally backfill release SQL to comments.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "查看当前迭代与我相关的 Jira 单据并按状态汇总",
+    "打开 Jira 工作台查看待办与处理中的需求卡片",
+    "按单号定位已关联的 Antigravity 历史 Agent 对话"
+  ]
+}

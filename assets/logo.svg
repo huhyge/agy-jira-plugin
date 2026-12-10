@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="jiraGradA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2684FF"/>
+      <stop offset="100%" stop-color="#0052CC"/>
+    </linearGradient>
+    <linearGradient id="jiraGradB" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4C9AFF"/>
+      <stop offset="100%" stop-color="#0065FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="#0B192F"/>
+  <path d="M92 32H60.5a13.5 13.5 0 0 0 13.5 13.5h5.5V51A13.5 13.5 0 0 0 93 64.5V34a2 2 0 0 0-2-2z" fill="url(#jiraGradB)"/>
+  <path d="M75.5 48.5H44A13.5 13.5 0 0 0 57.5 62H63v5.5A13.5 13.5 0 0 0 76.5 81V50.5a2 2 0 0 0-1-2z" fill="url(#jiraGradA)"/>
+  <path d="M59 65H27.5A13.5 13.5 0 0 0 41 78.5h5.5V84A13.5 13.5 0 0 0 60 97.5V67a2 2 0 0 0-1-2z" fill="#2684FF"/>
+</svg>
