@@ -63,26 +63,26 @@ function buildFilterJql({
   }
   switch (filter) {
     case 'assigned':
-      clauses.push('assignee = currentUser() AND resolution = Unresolved');
+      clauses.push('assignee = currentUser() AND statusCategory != Done');
       break;
     case 'reported':
-      clauses.push('reporter = currentUser() AND resolution = Unresolved');
+      clauses.push('reporter = currentUser() AND statusCategory != Done');
       break;
     case 'watched':
-      clauses.push('watcher = currentUser() AND resolution = Unresolved');
+      clauses.push('watcher = currentUser() AND statusCategory != Done');
       break;
     case 'sprint':
       clauses.push('sprint in openSprints()');
       break;
     case 'unresolved':
-      clauses.push('resolution = Unresolved');
+      clauses.push('statusCategory != Done');
       break;
     case 'done':
       clauses.push('(assignee = currentUser() OR reporter = currentUser()) AND statusCategory = Done');
       break;
     case 'involved':
     default:
-      clauses.push('(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND resolution = Unresolved');
+      clauses.push('(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND statusCategory != Done');
       break;
   }
   if (status && String(status).trim()) {
@@ -135,7 +135,7 @@ function errResult(error) {
   };
 }
 
-async function buildPanelState({ view = 'issues', filter = 'involved', project = '', searchText = '', jql = '', issueKey = '', limit = 50 } = {}) {
+async function buildPanelState({ view = 'issues', filter = 'involved', project = '', searchText = '', jql = '', issueKey = '', limit = 100 } = {}) {
   const publicConfig = store.getPublicConfig();
   const workspaceLinks = store.listWorkspaceLinks();
   const projectLinks = store.listProjectLinks();
@@ -755,6 +755,42 @@ server.registerTool(
   }
 );
 
+function resolveProbeCredentials({ id, siteUrl, authType, username = '', secret = '' }) {
+  const rawUrl = String(siteUrl || '').trim().replace(/\/+$/, '');
+  if (!rawUrl) {
+    throw new Error('请输入 Jira 站点地址');
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    throw new Error('Jira 站点地址格式无效，请填写完整地址（如 http://host:port 或 https://jira.example.com）');
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new Error('Jira 站点地址仅支持 http:// 或 https:// 协议');
+  }
+  const cleanUrl = rawUrl;
+  const cleanUser = String(username || '').trim();
+  let testSecret = String(secret || '');
+  if (!testSecret) {
+    const existing = store.getActiveSiteWithSecret();
+    if (
+      existing &&
+      existing.authType === authType &&
+      ((id && existing.id === id) || existing.siteUrl === cleanUrl)
+    ) {
+      testSecret = existing.secret;
+    }
+  }
+  if (!testSecret) {
+    throw new Error(authType === 'pat' ? '请输入个人访问令牌 (PAT)' : '请输入密码');
+  }
+  if (authType === 'basic' && !cleanUser) {
+    throw new Error('账号密码登录模式下用户名不能为空');
+  }
+  return { cleanUrl, host: parsedUrl.host, cleanUser, testSecret };
+}
+
 server.registerTool(
   'jira_app_save_config',
   {
@@ -772,28 +808,21 @@ server.registerTool(
   },
   async ({ id, name, siteUrl, authType, username = '', secret = '' }) => {
     try {
-      const cleanUrl = siteUrl.trim().replace(/\/+$/, '');
-      let testSecret = secret;
-      if (!testSecret && id) {
-        const existing = store.getActiveSiteWithSecret();
-        if (existing && existing.id === id) {
-          testSecret = existing.secret;
-        }
-      }
-      if (!testSecret) {
-        throw new Error(authType === 'pat' ? '请输入个人访问令牌 (PAT)' : '请输入密码');
-      }
-      if (authType === 'basic' && !username.trim()) {
-        throw new Error('账号密码登录模式下用户名不能为空');
-      }
-      const probe = new JiraClient({ siteUrl: cleanUrl, authType, username, secret: testSecret });
+      const { cleanUrl, host, cleanUser, testSecret } = resolveProbeCredentials({
+        id,
+        siteUrl,
+        authType,
+        username,
+        secret,
+      });
+      const probe = new JiraClient({ siteUrl: cleanUrl, authType, username: cleanUser, secret: testSecret });
       const viewer = await probe.getMyself();
       const publicConfig = store.saveSite({
         id,
-        name: name || `${viewer.displayName} @ ${new URL(cleanUrl).host}`,
+        name: name || `${viewer.displayName} @ ${host}`,
         siteUrl: cleanUrl,
         authType,
-        username: username.trim(),
+        username: cleanUser,
         secret: testSecret,
         viewer,
       });
@@ -812,16 +841,24 @@ server.registerTool(
     title: 'Test Jira Connection',
     description: 'Probe Jira credentials without saving.',
     inputSchema: {
+      id: z.string().optional(),
       siteUrl: z.string().min(1),
       authType: z.enum(['basic', 'pat']),
       username: z.string().optional().default(''),
-      secret: z.string().min(1),
+      secret: z.string().optional().default(''),
     },
     _meta: APP_ONLY_META,
   },
-  async ({ siteUrl, authType, username = '', secret }) => {
+  async ({ id, siteUrl, authType, username = '', secret = '' }) => {
     try {
-      const probe = new JiraClient({ siteUrl, authType, username, secret });
+      const { cleanUrl, cleanUser, testSecret } = resolveProbeCredentials({
+        id,
+        siteUrl,
+        authType,
+        username,
+        secret,
+      });
+      const probe = new JiraClient({ siteUrl: cleanUrl, authType, username: cleanUser, secret: testSecret });
       const viewer = await probe.getMyself();
       return okResult(`测试成功: ${viewer.displayName} (${viewer.accountId})`, {
         ok: true,

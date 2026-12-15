@@ -235,6 +235,7 @@ const state: AppState = {
 };
 
 const codeBlockStore: string[] = [];
+let lastSyncAt = 0;
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -454,7 +455,10 @@ function applyPayload(sc: any) {
   if (sc.conversationsByIssuePatch && typeof sc.conversationsByIssuePatch === 'object') {
     state.conversationsByIssue = { ...state.conversationsByIssue, ...sc.conversationsByIssuePatch };
   }
-  if (Array.isArray(sc.issues)) state.issues = sc.issues;
+  if (Array.isArray(sc.issues)) {
+    state.issues = sc.issues;
+    lastSyncAt = Date.now();
+  }
   if (typeof sc.total === 'number') state.total = sc.total;
   if (Array.isArray(sc.sprints)) state.sprints = sc.sprints;
   if (sc.selectedIssue !== undefined) {
@@ -667,14 +671,17 @@ function getFacetCounts() {
   return { statuses, people, unassignedCount };
 }
 
-async function refreshList(customJql?: string) {
-  state.loading = true;
-  state.banner = null;
-  render();
+async function refreshList(customJql?: string, silent = false) {
+  if (!silent) {
+    state.loading = true;
+    state.banner = null;
+    render();
+  }
   try {
     if (customJql) {
       const res = await callTool('jira_search_jql', { jql: customJql, limit: 100 });
       const sc: any = res.structuredContent || {};
+      applyPayload(sc);
       state.issues = sc.issues || [];
       state.total = sc.total ?? state.issues.length;
       state.activeJql = sc.jql || customJql;
@@ -686,18 +693,25 @@ async function refreshList(customJql?: string) {
         limit: 100,
       });
       const sc: any = res.structuredContent || {};
+      applyPayload(sc);
       state.issues = sc.issues || [];
       state.total = sc.total ?? state.issues.length;
       state.activeJql = sc.jql || '';
     }
+    lastSyncAt = Date.now();
     const visible = getFilteredIssues();
-    if (state.layout === 'split' && visible.length > 0 && (!state.selectedIssue || !visible.some((i) => i.key === state.selectedIssue?.key))) {
+    const shouldRefreshDetail =
+      Boolean(state.selectedIssue) &&
+      (state.layout === 'split' || state.drawerOpen);
+    if (shouldRefreshDetail && state.selectedIssue) {
+      await selectIssue(state.selectedIssue.key, false);
+    } else if (state.layout === 'split' && visible.length > 0 && !state.selectedIssue) {
       await selectIssue(visible[0].key, false);
     }
   } catch (err: any) {
-    setBanner('err', err?.message || String(err));
+    if (!silent) setBanner('err', err?.message || String(err));
   } finally {
-    state.loading = false;
+    if (!silent) state.loading = false;
     render();
   }
 }
@@ -1924,10 +1938,23 @@ function bindEvents() {
     if (name !== undefined) state.authForm.name = name.trim();
   }
 
+  const resolveMatchingSiteId = () => {
+    const clean = state.authForm.siteUrl.trim().replace(/\/+$/, '');
+    return state.publicConfig.activeSite?.siteUrl === clean
+      ? state.publicConfig.activeSite?.id
+      : undefined;
+  };
+
   document.getElementById('btn-test-conn')?.addEventListener('click', async () => {
     syncAuthInputs();
+    const btn = document.getElementById('btn-test-conn') as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '测试中...';
+    }
     try {
       const res = await callTool('jira_app_test_connection', {
+        id: resolveMatchingSiteId(),
         siteUrl: state.authForm.siteUrl,
         authType: state.authForm.authType,
         username: state.authForm.username,
@@ -1936,6 +1963,11 @@ function bindEvents() {
       setBanner('ok', (res.content?.[0] as any)?.text || '连接测试成功');
     } catch (err: any) {
       setBanner('err', err?.message || String(err));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '测试连接';
+      }
     }
   });
 
@@ -1944,11 +1976,8 @@ function bindEvents() {
     state.loading = true;
     render();
     try {
-      const activeId = state.publicConfig.activeSite?.siteUrl === state.authForm.siteUrl.replace(/\/+$/, '')
-        ? state.publicConfig.activeSite?.id
-        : undefined;
       const res = await callTool('jira_app_save_config', {
-        id: activeId,
+        id: resolveMatchingSiteId(),
         name: state.authForm.name || undefined,
         siteUrl: state.authForm.siteUrl,
         authType: state.authForm.authType,
@@ -1956,14 +1985,13 @@ function bindEvents() {
         secret: state.authForm.secret,
       });
       state.authForm.secret = '';
+      state.loading = false;
       applyPayload(res.structuredContent);
       state.view = 'issues';
       setBanner('ok', 'Jira 连接已保存并验证成功');
     } catch (err: any) {
-      setBanner('err', err?.message || String(err));
-    } finally {
       state.loading = false;
-      render();
+      setBanner('err', err?.message || String(err));
     }
   });
 
@@ -2558,6 +2586,18 @@ function bindEvents() {
     }
   });
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (
+    document.visibilityState === 'visible' &&
+    state.connected &&
+    state.view === 'issues' &&
+    !state.loading &&
+    Date.now() - lastSyncAt > 45000
+  ) {
+    refreshList(undefined, true);
+  }
+});
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {

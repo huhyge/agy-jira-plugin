@@ -383,6 +383,12 @@ export class JiraClient {
         return true;
       }
     }
+    const loginReason = String(
+      res.headers['x-seraph-loginreason'] || res.headers['x-authentication-denied-reason'] || ''
+    ).toUpperCase();
+    if (loginReason.includes('AUTHENTICATION_DENIED') || loginReason.includes('CAPTCHA')) {
+      throw new Error('Jira 账号密码登录触发了验证码校验（CAPTCHA），请先在浏览器登录一次 Jira 解锁，或改用个人访问令牌 (PAT)');
+    }
     return false;
   }
 
@@ -401,7 +407,10 @@ export class JiraClient {
     if (this.authType === 'basic' && !this.sessionCookie) {
       try {
         await this.loginSession();
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('CAPTCHA')) {
+          throw err;
+        }
         // Fallback to Basic Auth header if session endpoint fails
       }
     }
@@ -412,7 +421,7 @@ export class JiraClient {
     });
     if (res.status === 401 && this.authType === 'basic') {
       this.sessionCookie = null;
-      const loggedIn = await this.loginSession().catch(() => false);
+      const loggedIn = await this.loginSession();
       res = await sendHttpRequest(urlString, {
         method,
         headers: { ...headers, ...this.buildAuthHeaders(!loggedIn) },
@@ -454,6 +463,12 @@ export class JiraClient {
     }
 
     if (res.status < 200 || res.status >= 300) {
+      const loginReason = String(
+        res.headers?.['x-seraph-loginreason'] || res.headers?.['x-authentication-denied-reason'] || ''
+      ).toUpperCase();
+      if (loginReason.includes('AUTHENTICATION_DENIED') || loginReason.includes('CAPTCHA')) {
+        throw new Error('Jira 登录触发了验证码校验（CAPTCHA），请先在浏览器登录一次 Jira 解锁，或改用个人访问令牌 (PAT)');
+      }
       const errMsgs = [];
       if (json?.errorMessages?.length) {
         errMsgs.push(...json.errorMessages);
@@ -464,7 +479,8 @@ export class JiraClient {
         }
       }
       if (errMsgs.length === 0 && res.text) {
-        errMsgs.push(res.text.slice(0, 300));
+        const plain = res.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        errMsgs.push(plain.slice(0, 260));
       }
       const detail = errMsgs.join('; ') || `HTTP ${res.status}`;
       if (res.status === 401) {
