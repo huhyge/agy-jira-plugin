@@ -780,19 +780,33 @@ export class JiraClient {
   async listSprints({ projectKey = '', state = 'active,future' } = {}) {
     const boardsRes = await this.request('/rest/agile/1.0/board', {
       query: {
+        type: 'scrum',
         projectKeyOrId: projectKey || undefined,
-        maxResults: 20,
+        maxResults: 50,
       },
     });
     const boards = Array.isArray(boardsRes?.values) ? boardsRes.values : [];
-    const results = [];
-    for (const board of boards.slice(0, 8)) {
-      try {
-        const spRes = await this.request(`/rest/agile/1.0/board/${board.id}/sprint`, {
-          query: { state, maxResults: 20 },
-        });
-        for (const sp of spRes?.values || []) {
-          results.push({
+    const byId = new Map();
+    const batchSize = 8;
+
+    for (let i = 0; i < boards.length; i += batchSize) {
+      const batch = boards.slice(i, i + batchSize);
+      const settled = await Promise.all(
+        batch.map(async (board) => {
+          try {
+            const spRes = await this.request(`/rest/agile/1.0/board/${board.id}/sprint`, {
+              query: { state, maxResults: 30 },
+            });
+            return { board, values: Array.isArray(spRes?.values) ? spRes.values : [] };
+          } catch {
+            return { board, values: [] };
+          }
+        })
+      );
+      for (const { board, values } of settled) {
+        for (const sp of values) {
+          if (!sp?.id || byId.has(sp.id)) continue;
+          byId.set(sp.id, {
             id: sp.id,
             name: sp.name,
             state: sp.state,
@@ -802,10 +816,14 @@ export class JiraClient {
             endDate: sp.endDate || null,
           });
         }
-      } catch {
-        // Kanban boards do not support /sprint endpoint; ignore safely
       }
     }
-    return results;
+
+    const rankState = (s) => (s === 'active' ? 0 : s === 'future' ? 1 : 2);
+    return Array.from(byId.values()).sort((a, b) => {
+      const sr = rankState(a.state) - rankState(b.state);
+      if (sr !== 0) return sr;
+      return Number(b.id) - Number(a.id);
+    });
   }
 }

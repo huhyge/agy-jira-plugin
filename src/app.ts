@@ -167,6 +167,7 @@ interface AppState {
   activeJql: string;
   searchText: string;
   projectFilter: string;
+  sprintFilter: string;
   statusFilter: string;
   personFilter: string;
   personRole: 'assignee' | 'reporter' | 'any';
@@ -215,6 +216,7 @@ const state: AppState = {
   activeJql: '',
   searchText: '',
   projectFilter: '',
+  sprintFilter: '',
   statusFilter: '',
   personFilter: '',
   personRole: 'assignee',
@@ -671,29 +673,86 @@ function getFacetCounts() {
   return { statuses, people, unassignedCount };
 }
 
-async function refreshList(customJql?: string, silent = false) {
+function getToolbarSprints(): { active: SprintInfo[]; future: SprintInfo[] } {
+  const byId = new Map<string, SprintInfo>();
+  const issueSprintIds = new Set<string>();
+
+  for (const it of state.issues) {
+    const sp = (it as any).sprintInfo;
+    if (sp?.id) {
+      const sid = String(sp.id);
+      issueSprintIds.add(sid);
+      if (!byId.has(sid)) {
+        byId.set(sid, {
+          id: Number(sp.id),
+          name: sp.name || `Sprint ${sid}`,
+          state: sp.state || 'active',
+          boardId: Number(sp.rapidViewId || 0),
+          boardName: '',
+        });
+      }
+    }
+  }
+  for (const sp of state.sprints || []) {
+    const sid = String(sp.id);
+    if (!byId.has(sid)) {
+      byId.set(sid, sp);
+    }
+  }
+
+  const sortFn = (a: SprintInfo, b: SprintInfo) => {
+    const aHit = issueSprintIds.has(String(a.id)) ? 1 : 0;
+    const bHit = issueSprintIds.has(String(b.id)) ? 1 : 0;
+    if (aHit !== bHit) return bHit - aHit;
+    return Number(b.id) - Number(a.id);
+  };
+
+  const all = Array.from(byId.values());
+  const active = all.filter((s) => s.state === 'active').sort(sortFn);
+  const future = all.filter((s) => s.state !== 'active').sort(sortFn);
+  return { active, future };
+}
+
+async function refreshList(customJql?: string, silent = false, alsoRefreshSprints = false) {
   if (!silent) {
     state.loading = true;
     state.banner = null;
     render();
   }
   try {
+    const sprintPromise = alsoRefreshSprints
+      ? callTool('jira_list_sprints', { projectKey: state.projectFilter || undefined }).catch(() => null)
+      : Promise.resolve(null);
+
     if (customJql) {
-      const res = await callTool('jira_search_jql', { jql: customJql, limit: 100 });
+      const [res, spRes] = await Promise.all([
+        callTool('jira_search_jql', { jql: customJql, limit: 100 }),
+        sprintPromise,
+      ]);
       const sc: any = res.structuredContent || {};
       applyPayload(sc);
+      if (Array.isArray((spRes?.structuredContent as any)?.sprints)) {
+        state.sprints = (spRes!.structuredContent as any).sprints;
+      }
       state.issues = sc.issues || [];
       state.total = sc.total ?? state.issues.length;
       state.activeJql = sc.jql || customJql;
     } else {
-      const res = await callTool('jira_list_issues', {
-        filter: state.activeFilter,
-        project: state.projectFilter || undefined,
-        searchText: state.searchText || undefined,
-        limit: 100,
-      });
+      const [res, spRes] = await Promise.all([
+        callTool('jira_list_issues', {
+          filter: state.activeFilter,
+          project: state.projectFilter || undefined,
+          sprintId: state.sprintFilter || undefined,
+          searchText: state.searchText || undefined,
+          limit: 100,
+        }),
+        sprintPromise,
+      ]);
       const sc: any = res.structuredContent || {};
       applyPayload(sc);
+      if (Array.isArray((spRes?.structuredContent as any)?.sprints)) {
+        state.sprints = (spRes!.structuredContent as any).sprints;
+      }
       state.issues = sc.issues || [];
       state.total = sc.total ?? state.issues.length;
       state.activeJql = sc.jql || '';
@@ -1481,7 +1540,8 @@ function renderIssuesView(caps: any): string {
   const linkKeys = new Set(state.workspaceLinks.map((l) => l.issueKey));
   const filteredIssues = getFilteredIssues();
   const { statuses, people, unassignedCount } = getFacetCounts();
-  const hasSubFilters = Boolean(state.statusFilter || state.personFilter || state.searchText || state.projectFilter);
+  const { active: activeSprints, future: futureSprints } = getToolbarSprints();
+  const hasSubFilters = Boolean(state.statusFilter || state.personFilter || state.searchText || state.projectFilter || state.sprintFilter);
 
   let bodyHtml = '';
   if (state.layout === 'cards') {
@@ -1552,6 +1612,19 @@ function renderIssuesView(caps: any): string {
       </div>
       <div class="row">
         <input id="inp-project" class="input" style="width:76px;" placeholder="项目 Key" value="${esc(state.projectFilter)}" />
+        <select id="sel-filter-sprint" class="input" style="max-width:195px;" title="快速切换迭代（包含活跃与规划中迭代）">
+          <option value="">全部迭代（按页签）</option>
+          ${activeSprints.length ? `
+            <optgroup label="活跃迭代 (${activeSprints.length})">
+              ${activeSprints.map((sp) => `<option value="${esc(String(sp.id))}" ${state.sprintFilter === String(sp.id) ? 'selected' : ''}>🟢 ${esc(sp.name)}${sp.boardName ? ` · ${esc(sp.boardName)}` : ''}</option>`).join('')}
+            </optgroup>
+          ` : ''}
+          ${futureSprints.length ? `
+            <optgroup label="规划中迭代 (${futureSprints.length})">
+              ${futureSprints.map((sp) => `<option value="${esc(String(sp.id))}" ${state.sprintFilter === String(sp.id) ? 'selected' : ''}>🕒 ${esc(sp.name)}${sp.boardName ? ` · ${esc(sp.boardName)}` : ''}</option>`).join('')}
+            </optgroup>
+          ` : ''}
+        </select>
         <select id="sel-filter-status" class="input" style="max-width:140px;" title="按状态筛选">
           <option value="">全部状态 (${state.issues.length})</option>
           ${statuses.map((st) => `<option value="${esc(st.name)}" ${state.statusFilter === st.name ? 'selected' : ''}>${esc(st.name)} (${st.count})</option>`).join('')}
@@ -2022,22 +2095,37 @@ function bindEvents() {
   // Issues list toolbar
   document.querySelectorAll<HTMLElement>('[data-filter]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.activeFilter = el.dataset.filter!;
+      const nextFilter = el.dataset.filter!;
+      state.activeFilter = nextFilter;
+      if (nextFilter === 'sprint') {
+        state.sprintFilter = '';
+      }
       state.searchText = (document.getElementById('inp-search') as HTMLInputElement | null)?.value.trim() || '';
       state.projectFilter = (document.getElementById('inp-project') as HTMLInputElement | null)?.value.trim() || '';
       refreshList();
     });
   });
 
-  const triggerSearch = () => {
+  const triggerSearch = (alsoSprints = false) => {
+    const prevProj = state.projectFilter;
+    state.searchText = (document.getElementById('inp-search') as HTMLInputElement | null)?.value.trim() || '';
+    state.projectFilter = (document.getElementById('inp-project') as HTMLInputElement | null)?.value.trim() || '';
+    refreshList(undefined, false, alsoSprints || state.projectFilter !== prevProj);
+  };
+  document.getElementById('btn-search')?.addEventListener('click', () => triggerSearch(false));
+  document.getElementById('btn-refresh')?.addEventListener('click', () => triggerSearch(true));
+  document.getElementById('inp-search')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') triggerSearch(false);
+  });
+
+  document.getElementById('sel-filter-sprint')?.addEventListener('change', (e) => {
+    state.sprintFilter = (e.target as HTMLSelectElement).value;
+    if (state.sprintFilter) {
+      state.activeFilter = 'sprint';
+    }
     state.searchText = (document.getElementById('inp-search') as HTMLInputElement | null)?.value.trim() || '';
     state.projectFilter = (document.getElementById('inp-project') as HTMLInputElement | null)?.value.trim() || '';
     refreshList();
-  };
-  document.getElementById('btn-search')?.addEventListener('click', triggerSearch);
-  document.getElementById('btn-refresh')?.addEventListener('click', triggerSearch);
-  document.getElementById('inp-search')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') triggerSearch();
   });
 
   document.getElementById('sel-filter-status')?.addEventListener('change', (e) => {
@@ -2056,14 +2144,15 @@ function bindEvents() {
   });
 
   document.getElementById('btn-reset-filters')?.addEventListener('click', () => {
-    const needServerRefresh = Boolean(state.searchText || state.projectFilter);
+    const needServerRefresh = Boolean(state.searchText || state.projectFilter || state.sprintFilter);
     state.statusFilter = '';
     state.personFilter = '';
     state.personRole = 'assignee';
     state.searchText = '';
     state.projectFilter = '';
+    state.sprintFilter = '';
     if (needServerRefresh) {
-      refreshList();
+      refreshList(undefined, false, true);
     } else {
       render();
     }
@@ -2541,9 +2630,11 @@ function bindEvents() {
 
   document.querySelectorAll<HTMLElement>('[data-open-sprint]').forEach((el) => {
     el.addEventListener('click', () => {
-      const sprintId = el.dataset.openSprint;
+      const sprintId = el.dataset.openSprint || '';
+      state.sprintFilter = sprintId;
+      state.activeFilter = 'sprint';
       state.view = 'issues';
-      refreshList(`sprint = ${sprintId} ORDER BY updated DESC`);
+      refreshList();
     });
   });
 

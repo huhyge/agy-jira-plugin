@@ -53,6 +53,7 @@ function buildFilterJql({
   status = '',
   assignee = '',
   personRole = 'assignee',
+  sprintId = '',
 }) {
   if (jql && String(jql).trim()) {
     return String(jql).trim();
@@ -61,6 +62,7 @@ function buildFilterJql({
   if (project && String(project).trim()) {
     clauses.push(`project = ${String(project).trim()}`);
   }
+  const cleanSprintId = String(sprintId || '').trim();
   switch (filter) {
     case 'assigned':
       clauses.push('assignee = currentUser() AND statusCategory != Done');
@@ -72,7 +74,7 @@ function buildFilterJql({
       clauses.push('watcher = currentUser() AND statusCategory != Done');
       break;
     case 'sprint':
-      clauses.push('sprint in openSprints()');
+      clauses.push(cleanSprintId ? `sprint = ${cleanSprintId.replace(/[^0-9]/g, '') || cleanSprintId}` : 'sprint in openSprints()');
       break;
     case 'unresolved':
       clauses.push('statusCategory != Done');
@@ -84,6 +86,9 @@ function buildFilterJql({
     default:
       clauses.push('(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND statusCategory != Done');
       break;
+  }
+  if (cleanSprintId && filter !== 'sprint') {
+    clauses.push(`sprint = ${cleanSprintId.replace(/[^0-9]/g, '') || cleanSprintId}`);
   }
   if (status && String(status).trim()) {
     const safeStatus = String(status).trim().replace(/"/g, '\\"');
@@ -358,6 +363,7 @@ server.registerTool(
     inputSchema: {
       filter: z.enum(['involved', 'assigned', 'reported', 'watched', 'sprint', 'unresolved', 'done']).optional().default('involved'),
       project: z.string().optional().describe('Jira project key, e.g. PROJ'),
+      sprintId: z.string().optional().describe('Optional numeric sprint ID (active or future sprint)'),
       status: z.string().optional().describe('Optional workflow status name, e.g. In Progress / 测试中'),
       assignee: z.string().optional().describe('Optional username, __ME__, or __UNASSIGNED__'),
       personRole: z.enum(['assignee', 'reporter', 'any']).optional().default('assignee'),
