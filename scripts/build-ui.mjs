@@ -779,6 +779,21 @@ async function build() {
   fs.mkdirSync(path.join(ROOT, 'dist'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'dist', 'app.html'), html, 'utf8');
   console.log(`Built dist/app.html (${Buffer.byteLength(html, 'utf8')} bytes)`);
+
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, 'src', 'server.mjs')],
+    bundle: true,
+    outfile: path.join(ROOT, 'dist', 'server.mjs'),
+    format: 'esm',
+    platform: 'node',
+    target: ['node18'],
+    minify: true,
+    banner: {
+      js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+    },
+  });
+  const srvSize = fs.statSync(path.join(ROOT, 'dist', 'server.mjs')).size;
+  console.log(`Built dist/server.mjs (${srvSize} bytes)`);
 }
 
 build().catch((err) => {

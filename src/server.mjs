@@ -14,6 +14,7 @@ import {
 } from './agy-host.mjs';
 import { JiraClient } from './jira-client.mjs';
 import { PluginStore, resolveDataDir } from './store.mjs';
+import { PluginUpdater } from './updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,7 @@ const DEFAULT_SITE_URL = '';
 
 const dataDir = resolveDataDir();
 const store = new PluginStore(dataDir);
+const updater = new PluginUpdater({ pluginRoot: PLUGIN_ROOT, dataDir, defaultRepo: 'huhyge/agy-jira-plugin' });
 const clientCache = new Map();
 
 function getClientForActiveSite() {
@@ -158,6 +160,8 @@ async function buildPanelState({ view = 'issues', filter = 'involved', project =
       connected: false,
       needsAuth: true,
       defaultSiteUrl: DEFAULT_SITE_URL,
+      pluginVersion: updater.getCurrentVersion(),
+      updateInfo: updater.getCachedUpdateInfo(),
       view: 'settings',
       publicConfig,
       workspaceLinks,
@@ -205,6 +209,8 @@ async function buildPanelState({ view = 'issues', filter = 'involved', project =
       connected: true,
       needsAuth: false,
       defaultSiteUrl: DEFAULT_SITE_URL,
+      pluginVersion: updater.getCurrentVersion(),
+      updateInfo: updater.getCachedUpdateInfo(),
       view: view || 'issues',
       viewer,
       publicConfig,
@@ -229,6 +235,8 @@ async function buildPanelState({ view = 'issues', filter = 'involved', project =
       needsAuth: true,
       error: err instanceof Error ? err.message : String(err),
       defaultSiteUrl: DEFAULT_SITE_URL,
+      pluginVersion: updater.getCurrentVersion(),
+      updateInfo: updater.getCachedUpdateInfo(),
       view: 'settings',
       publicConfig,
       workspaceLinks,
@@ -248,7 +256,7 @@ async function buildPanelState({ view = 'issues', filter = 'involved', project =
 }
 
 const server = new McpServer(
-  { name: 'jira', version: '1.0.0' },
+  { name: 'jira', version: updater.getCurrentVersion() },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -1138,6 +1146,46 @@ server.registerTool(
         issueConversations,
         conversationsByIssuePatch: { [upperKey]: issueConversations },
       });
+    } catch (err) {
+      return errResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  'jira_app_check_update',
+  {
+    title: 'Check Jira Plugin Updates',
+    description: 'Check GitHub Releases for a newer version of agy-jira-plugin.',
+    inputSchema: {
+      force: z.boolean().optional().default(false),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ force = false } = {}) => {
+    try {
+      const updateInfo = await updater.checkForUpdate({ force: Boolean(force) });
+      return okResult('checked', { ok: true, updateInfo });
+    } catch (err) {
+      return errResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  'jira_app_apply_update',
+  {
+    title: 'Apply Jira Plugin Update',
+    description: 'Download and extract the latest GitHub Release bundle into PLUGIN_ROOT.',
+    inputSchema: {
+      downloadUrl: z.string().optional().default(''),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ downloadUrl = '' } = {}) => {
+    try {
+      const res = await updater.applyUpdate({ downloadUrl });
+      return okResult(`已更新至 v${res.updatedVersion}`, res);
     } catch (err) {
       return errResult(err);
     }

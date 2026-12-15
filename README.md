@@ -23,18 +23,36 @@ An [Antigravity](https://antigravity.google) plugin that integrates **Jira Serve
 
 Requires **Node.js `>= 18`** and **Antigravity**.
 
-### 1. Clone & Install
+### Option 1: One-Line Prebuilt Release Install (Recommended, Zero `npm install`)
 
-```bash
-git clone <your-repo-url> agy-jira-plugin
-cd agy-jira-plugin
-npm install
-npm run build:ui
+Every version bump triggers GitHub Actions to publish a self-contained bundle (`dist/server.mjs` + `dist/app.html` with all dependencies bundled).
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/huhyge/agy-jira-plugin/main/scripts/install.ps1 | iex
 ```
 
-### 2. Mount into Antigravity Global Plugins Directory
+**macOS / Linux:**
 
-**Windows (PowerShell — no admin required):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/huhyge/agy-jira-plugin/main/scripts/install.sh | bash
+```
+
+Or download `agy-jira-plugin.zip` directly from [GitHub Releases](https://github.com/huhyge/agy-jira-plugin/releases/latest) and extract it to `~/.gemini/config/plugins/jira`.
+
+When a new Release is published, the **Jira Workbench** top bar automatically notifies you and offers one-click in-place upgrade (preserving your DPAPI-encrypted credentials in `${PLUGIN_DATA}`).
+
+### Option 2: Source Clone (For Development)
+
+```bash
+git clone https://github.com/huhyge/agy-jira-plugin.git
+cd agy-jira-plugin
+npm ci
+npm run build
+```
+
+**Mount into Antigravity Global Plugins Directory (Windows PowerShell):**
 
 ```powershell
 New-Item -ItemType Junction -Path "$HOME\.gemini\config\plugins\jira" -Target "E:\Projects\agy-jira-plugin"
@@ -51,14 +69,14 @@ Open Antigravity, open **Jira** from the left sidebar or side-pane `+` menu (or 
 ## Development & Hot Reload
 
 ```bash
-# Bundle frontend TypeScript + styles into single-file dist/app.html
-npm run build:ui
+# Bundle frontend (dist/app.html) and zero-dependency MCP server (dist/server.mjs)
+npm run build
 
 # Inspect MCP server & UI bundle via stdio
-node src/server.mjs --data-dir=./.local-data
+node dist/server.mjs --data-dir=./.local-data
 ```
 
-After editing `src/app.ts`, `scripts/build-ui.mjs`, or `src/server.mjs`, run `npm run build:ui` and refresh `jira_jira` from Antigravity's **MCP Servers** settings (or via `LanguageServerService/RefreshMcpServers`) without restarting the app.
+After editing `src/app.ts`, `scripts/build-ui.mjs`, or `src/server.mjs`, run `npm run build` and refresh `jira_jira` from Antigravity's **MCP Servers** settings (or via `LanguageServerService/RefreshMcpServers`) without restarting the app. Bump `version` in both `plugin.json` and `package.json` and push to `main` to trigger an automated GitHub Release.
 
 ## Security Notes
 

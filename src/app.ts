@@ -176,6 +176,25 @@ interface AppState {
   detailLoading: boolean;
   draggingKey: string | null;
   banner: { kind: 'info' | 'ok' | 'err'; text: string } | null;
+  pluginVersion: string;
+  updateInfo: {
+    ok?: boolean;
+    repoSlug?: string;
+    currentVersion?: string;
+    latestVersion?: string;
+    tagName?: string;
+    hasUpdate?: boolean;
+    downloadUrl?: string;
+    releaseUrl?: string;
+    releaseNotes?: string;
+    isGitRepo?: boolean;
+    checkedAt?: number;
+    error?: string;
+  } | null;
+  updateDismissed: boolean;
+  checkingUpdate: boolean;
+  applyingUpdate: boolean;
+  updateAppliedVersion: string;
   attachmentCache: Record<string, AttachmentCacheEntry>;
   previewModal: { filename: string; url: string } | null;
   authForm: {
@@ -187,7 +206,7 @@ interface AppState {
   };
 }
 
-const app = new App({ name: 'Jira Workbench', version: '1.0.0' }, {});
+const app = new App({ name: 'Jira Workbench', version: '1.1.0' }, {});
 
 const state: AppState = {
   connected: false,
@@ -225,6 +244,12 @@ const state: AppState = {
   detailLoading: false,
   draggingKey: null,
   banner: null,
+  pluginVersion: '1.1.0',
+  updateInfo: null,
+  updateDismissed: false,
+  checkingUpdate: false,
+  applyingUpdate: false,
+  updateAppliedVersion: '',
   attachmentCache: {},
   previewModal: null,
   authForm: {
@@ -432,6 +457,8 @@ function applyPayload(sc: any) {
   if (!sc || typeof sc !== 'object') return;
   if (typeof sc.connected === 'boolean') state.connected = sc.connected;
   if (typeof sc.needsAuth === 'boolean') state.needsAuth = sc.needsAuth;
+  if (sc.pluginVersion) state.pluginVersion = String(sc.pluginVersion);
+  if (sc.updateInfo && typeof sc.updateInfo === 'object') state.updateInfo = sc.updateInfo;
   if (sc.defaultSiteUrl) state.defaultSiteUrl = sc.defaultSiteUrl;
   if (sc.viewer !== undefined) state.viewer = sc.viewer;
   if (sc.layout && ['split', 'cards', 'kanban'].includes(sc.layout)) {
@@ -493,6 +520,84 @@ function setBanner(kind: 'info' | 'ok' | 'err', text: string, keepLocated = fals
   if (!keepLocated) state.locatedConversation = null;
   state.banner = { kind, text };
   render();
+}
+
+let updateCheckStarted = false;
+async function checkPluginUpdate(force = false) {
+  if (!force && updateCheckStarted) return;
+  updateCheckStarted = true;
+  if (force) {
+    state.checkingUpdate = true;
+    render();
+  }
+  try {
+    const res = await callTool('jira_app_check_update', { force });
+    const sc: any = res.structuredContent || {};
+    if (sc.updateInfo) {
+      state.updateInfo = sc.updateInfo;
+      if (force) {
+        if (sc.updateInfo.hasUpdate) {
+          state.updateDismissed = false;
+          setBanner('info', `发现新版本 v${sc.updateInfo.latestVersion}（当前 v${state.pluginVersion}）`);
+        } else if (sc.updateInfo.ok === false) {
+          setBanner('err', `检查更新失败: ${sc.updateInfo.error || '网络异常'}`);
+        } else {
+          setBanner('ok', `当前已是最新版本 v${state.pluginVersion}`);
+        }
+      }
+    }
+  } catch (err: any) {
+    if (force) setBanner('err', err?.message || String(err));
+  } finally {
+    state.checkingUpdate = false;
+    render();
+  }
+}
+
+async function applyPluginUpdate() {
+  if (!state.updateInfo?.downloadUrl || state.applyingUpdate) return;
+  state.applyingUpdate = true;
+  render();
+  try {
+    const res = await callTool('jira_app_apply_update', {
+      downloadUrl: state.updateInfo.downloadUrl,
+    });
+    const sc: any = res.structuredContent || {};
+    state.updateAppliedVersion = String(sc.updatedVersion || state.updateInfo.latestVersion || '');
+    if (sc.updateInfo) state.updateInfo = sc.updateInfo;
+    setBanner('ok', `已更新至 v${state.updateAppliedVersion}，请在 Antigravity 设置 -> MCP Servers 中刷新 jira 服务或重启应用生效`);
+  } catch (err: any) {
+    setBanner('err', err?.message || String(err));
+  } finally {
+    state.applyingUpdate = false;
+    render();
+  }
+}
+
+function renderUpdateBanner(): string {
+  if (state.updateAppliedVersion) {
+    return `
+      <div class="banner ok" style="justify-content:space-between;">
+        <span style="min-width:0;flex:1;">✅ 插件已更新至 <strong>v${esc(state.updateAppliedVersion)}</strong>，请在 Antigravity 的 <strong>MCP Servers</strong> 刷新 <code>jira</code> 服务或重启应用生效。</span>
+        <button type="button" class="btn sm" id="btn-dismiss-update">关闭</button>
+      </div>
+    `;
+  }
+  const u = state.updateInfo;
+  if (!u?.hasUpdate || state.updateDismissed) return '';
+  return `
+    <div class="banner info" style="justify-content:space-between;">
+      <span style="min-width:0;flex:1;">
+        🆕 发现新版本 <strong>v${esc(u.latestVersion)}</strong>（当前 v${esc(u.currentVersion || state.pluginVersion)}）
+        ${u.isGitRepo ? ' · 当前为 Git 源码挂载，请在仓库目录执行 <code>git pull && npm run build</code>' : ''}
+      </span>
+      <div class="row" style="flex-shrink:0;">
+        ${!u.isGitRepo && u.downloadUrl ? `<button type="button" class="btn sm primary" id="btn-apply-update" ${state.applyingUpdate ? 'disabled' : ''}>${state.applyingUpdate ? '更新中...' : '立即更新'}</button>` : ''}
+        ${u.releaseUrl ? `<button type="button" class="btn sm" id="btn-open-release" data-release-url="${esc(u.releaseUrl)}">查看更新</button>` : ''}
+        <button type="button" class="btn sm" id="btn-dismiss-update">稍后</button>
+      </div>
+    </div>
+  `;
 }
 
 function getIssueConversations(issueKey: string): LinkedConversation[] {
@@ -1013,6 +1118,17 @@ function renderAuthView(): string {
             `).join('')}
           </div>
         ` : ''}
+
+        <div style="border-top:1px solid var(--bd-1);padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:12px;color:var(--fg-2);">
+            插件版本：<strong>v${esc(state.pluginVersion)}</strong>
+            ${state.updateInfo?.hasUpdate ? ` · <span style="color:var(--accent);font-weight:600;">有新版本 v${esc(state.updateInfo.latestVersion)}</span>` : ''}
+          </div>
+          <div class="row">
+            ${state.updateInfo?.hasUpdate && !state.updateInfo.isGitRepo && state.updateInfo.downloadUrl ? `<button type="button" class="btn sm primary" id="btn-settings-apply-update" ${state.applyingUpdate ? 'disabled' : ''}>${state.applyingUpdate ? '更新中...' : `更新到 v${esc(state.updateInfo.latestVersion)}`}</button>` : ''}
+            <button type="button" class="btn sm" id="btn-check-update" ${state.checkingUpdate ? 'disabled' : ''}>${state.checkingUpdate ? '检查中...' : '检查更新'}</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -1884,6 +2000,7 @@ function render() {
         </div>
       </div>
 
+      ${renderUpdateBanner()}
       ${state.banner ? `
         <div class="banner ${state.banner.kind}">
           <span style="min-width:0;flex:1;">${esc(state.banner.text)}</span>
@@ -1929,6 +2046,19 @@ function bindEvents() {
     state.banner = null;
     state.locatedConversation = null;
     render();
+  });
+
+  document.getElementById('btn-dismiss-update')?.addEventListener('click', () => {
+    state.updateDismissed = true;
+    state.updateAppliedVersion = '';
+    render();
+  });
+  document.getElementById('btn-apply-update')?.addEventListener('click', () => applyPluginUpdate());
+  document.getElementById('btn-settings-apply-update')?.addEventListener('click', () => applyPluginUpdate());
+  document.getElementById('btn-check-update')?.addEventListener('click', () => checkPluginUpdate(true));
+  document.getElementById('btn-open-release')?.addEventListener('click', (e) => {
+    const url = (e.currentTarget as HTMLElement).dataset.releaseUrl;
+    if (url) app.openLink({ url }).catch(() => window.open(url, '_blank'));
   });
 
   document.getElementById('btn-banner-send-pill')?.addEventListener('click', () => {
@@ -2752,6 +2882,7 @@ async function init() {
         render();
       }
     }
+    checkPluginUpdate(false);
   }, 300);
 }
 
