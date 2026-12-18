@@ -1,6 +1,6 @@
 {
   "name": "agy-jira-plugin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Jira Server/Data Center MCP Server and MCP App plugin for Antigravity",
